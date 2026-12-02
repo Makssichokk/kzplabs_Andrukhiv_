@@ -35,7 +35,7 @@ public final class CatalogReport {
         List<String> errors = new ArrayList<>();
         for (int i = 0; i < lines.size(); i++) {
             try {
-                books.add(Book.fromCsv(lines.get(i)));
+                books.add(BookFactory.fromCsv(lines.get(i)));
             } catch (IllegalArgumentException e) {
                 errors.add("Рядок " + (i + 1) + ": " + e.getMessage());
             }
@@ -72,6 +72,26 @@ public final class CatalogReport {
         } else {
             result.errors().forEach(e -> sb.append(e).append('\n'));
         }
+        return sb.toString();
+    }
+
+    /**
+     * Формує розділ «Вартість читання». Цикл викликає {@code readingCost()} через спільний тип
+     * {@link Book}: реалізацію обирає фактичний підтип, перевірок типу тут немає.
+     *
+     * @param books книжки різних підтипів
+     * @return текст розділу
+     */
+    public static String buildReadingCosts(List<? extends Book> books) {
+        StringBuilder sb = new StringBuilder("\nВартість читання:\n");
+        double total = 0;
+        for (Book book : books) {
+            double cost = book.readingCost();
+            total += cost;
+            sb.append(String.format(Locale.ROOT, "%s (%s, %s): %.2f грн%n",
+                    book.getTitle(), book.getAuthor(), book.getFormat().label(), cost));
+        }
+        sb.append(String.format(Locale.ROOT, "Сумарна вартість читання: %.2f грн%n", total));
         return sb.toString();
     }
 }
