@@ -1,15 +1,32 @@
-# Каталог книжок (КЗП, лабораторна №2, варіант 1, рівень 1)
+# Каталог книжок (КЗП, лабораторна №3, варіант 1, рівень 1)
 
-Формат CSV: `title;author;pages;price` (кома в ціні допускається).
+Формат CSV: `title;author;pages;price[;format]`. Чотири поля — друкована книжка (як у лабораторній №2);
+необов'язкове п'яте поле `printed` або `electronic` задає формат.
 
-Збирання й запуск:
+## Структура
 
-```bash
-javac -encoding UTF-8 -d out/classes src/main/java/*.java
-java -cp out/classes Main                       # data/input.csv -> report.txt
-java -cp out/classes Main --input data/edge-cases.csv --output out/edge-report.txt
+```
+src/main/java/   Book (абстрактний), PrintedBook, ElectronicBook, BookFormat (enum),
+                 BookFactory, PagePrice (record), CatalogReport, Main
+checks/          Lab03Check.java — ручна самоперевірка (без JUnit)
+data/            input.csv, edge-cases.csv, input-lab03.csv
+baseline/        еталони лабораторної №2 для порівняння через diff
 ```
 
-Класи: `Book` (незмінна сутність, `fromCsv`), `PagePrice` (record), `CatalogReport` (розбір файлу й звіт, `record LoadResult`), `Main` (аргументи й файли).
+## Збирання та запуск
 
-`baseline/lab01-input.csv` і `baseline/lab01-report.txt` — вхід і вивід лабораторної №1 для порівняння командою `diff`.
+```bash
+mkdir -p out/classes out/checks
+javac -encoding UTF-8 -d out/classes src/main/java/*.java
+javac -encoding UTF-8 -cp out/classes -d out/checks checks/Lab03Check.java
+java -cp out/classes:out/checks Lab03Check
+
+java -cp out/classes Main --output out/report.txt
+diff baseline/lab02-report.txt out/report.txt && echo "Звіт збігається"
+java -cp out/classes Main --input data/edge-cases.csv --output out/edge-report.txt
+diff baseline/lab02-edge-report.txt out/edge-report.txt && echo "Крайові випадки збігаються"
+
+java -cp out/classes Main --input data/input-lab03.csv --reading-costs
+```
+
+Параметри: `--input`, `--output`, `--reading-costs`, `--version`, `--help`.

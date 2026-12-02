@@ -8,7 +8,7 @@ import java.util.List;
 /** Консольний застосунок «Каталог книжок»: лише аргументи, файли й вивід. Логіки предметної області тут немає. */
 public final class Main {
 
-    static final String VERSION = "2.0.0";
+    static final String VERSION = "3.0.0";
     private static final String DEFAULT_INPUT = "data/input.csv";
     private static final String DEFAULT_OUTPUT = "report.txt";
 
@@ -18,7 +18,7 @@ public final class Main {
     /**
      * Точка входу.
      *
-     * @param args аргументи: --help, --version, --input файл, --output файл
+     * @param args аргументи: --help, --version, --input файл, --output файл, --reading-costs
      */
     public static void main(String[] args) {
         PrintStream out = new PrintStream(System.out, true, StandardCharsets.UTF_8);
@@ -40,13 +40,14 @@ public final class Main {
     static int run(String[] args, PrintStream out, PrintStream err) {
         String input = DEFAULT_INPUT;
         String output = DEFAULT_OUTPUT;
+        boolean readingCosts = false;
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
                 case "--help", "-h" -> {
-                    out.println("Використання: java -jar katalog-knyzhok-" + VERSION
-                            + ".jar [--input файл] [--output файл] [--version] [--help]");
+                    out.println("Використання: java -cp out/classes Main [--input файл] [--output файл] [--reading-costs] [--version] [--help]");
                     return 0;
                 }
+                case "--reading-costs" -> readingCosts = true;
                 case "--version" -> {
                     out.println("Каталог книжок, версія " + VERSION);
                     return 0;
@@ -75,7 +76,11 @@ public final class Main {
         }
         try {
             List<String> lines = Files.readAllLines(inPath, StandardCharsets.UTF_8);
-            String report = CatalogReport.build(CatalogReport.load(lines));
+            CatalogReport.LoadResult result = CatalogReport.load(lines);
+            String report = CatalogReport.build(result);
+            if (readingCosts) {
+                report += CatalogReport.buildReadingCosts(result.books());
+            }
             out.print(report);
             Path outPath = Path.of(output);
             Path parent = outPath.toAbsolutePath().getParent();
