@@ -1,174 +1,157 @@
-"""Тести функцій аналізу."""
+"""Тести аналізу: відбір, множини, словники, час читання, протокол Readable."""
 
+import dataclasses
 from pathlib import Path
 
 import pytest
 
-from kzp_lab06.analysis import (
+from kzp_lab07 import analysis
+from kzp_lab07.analysis import (
+    author_ranking,
+    by_reading_time,
     genre_counts,
     longest_book,
     make_summary,
+    reading_by_kind,
     select_recent,
-    stream_summary,
-    summarize,
     unique_authors,
 )
-from kzp_lab06.loader import iter_records, load_records
-
-ROOT = Path(__file__).resolve().parents[1]
+from kzp_lab07.models import AudioBook, PrintedBook
 
 
-def book(title: str, author: str, year: int, pages: int, genre: str) -> dict[str, object]:
-    """Створює запис для тестів."""
-    return {"title": title, "author": author, "year": year, "pages": pages, "genre": genre}
+class Duck:
+    """Не успадковує Book, але має всі члени Readable (качина типізація)."""
+
+    kind = "качка"
+
+    def __init__(self, title: str, author: str, year: int, pages: int, genre: str) -> None:
+        self.title, self.author, self.year = title, author, year
+        self.pages, self.genre = pages, genre
+
+    def reading_time(self) -> float:
+        return self.pages * 3.0
 
 
-SAMPLE = [
-    book("A", "Ann", 2022, 100, "novel"),
-    book("B", "Bob", 2019, 500, "poetry"),
-    book("C", "Ann", 2020, 300, "novel"),
-    book("D", "Cid", 2021, 300, "science"),
-]
+def sample() -> list:
+    """Невеликий набір: 2019 відсіюється, 2020 лежить на межі."""
+    return [
+        PrintedBook("Стара", "Ан", 2019, 900, "Роман"),
+        PrintedBook("Межа", "Ан", 2020, 100, "Роман"),
+        AudioBook("Звук (audio)", "Бо", 2021, 100, "Поезія"),
+        PrintedBook("Нова", "Бо", 2022, 200, "Поезія"),
+        PrintedBook("Ще", "Ві", 2022, 50, "Драма"),
+    ]
 
 
-def test_select_recent_includes_boundary_year() -> None:
-    """Межа відбору входить, а старіші книги відсіюються."""
-    titles = [record["title"] for record in select_recent(SAMPLE)]
-    assert titles == ["A", "C", "D"]
+def test_select_recent_includes_boundary() -> None:
+    """Межа року входить, старіші книги відсіюються."""
+    titles = [book.title for book in select_recent(sample(), 2020)]
+    assert titles == ["Межа", "Звук (audio)", "Нова", "Ще"]
 
 
-def test_select_recent_with_custom_year() -> None:
-    """Поріг року можна змінити."""
-    assert [record["title"] for record in select_recent(SAMPLE, 2021)] == ["A", "D"]
-
-
-def test_select_recent_on_empty_input() -> None:
-    """Порожній вхід дає порожній відбір."""
+def test_select_recent_default_year_and_empty() -> None:
+    """Типовий поріг 2020; порожній вхід дає порожній список."""
+    assert len(select_recent(sample())) == 4
     assert select_recent([]) == []
 
 
-def test_select_recent_can_be_empty() -> None:
-    """Відбір може бути порожнім, коли жодна книга не проходить умову."""
-    assert select_recent(SAMPLE, 3000) == []
+def test_unique_authors_is_set() -> None:
+    """Автори унікальні, навіть коли в автора кілька книг."""
+    assert unique_authors(sample()) == {"Ан", "Бо", "Ві"}
 
 
-def test_unique_authors_removes_duplicates() -> None:
-    """Множина авторів не містить дублікатів."""
-    assert unique_authors(SAMPLE) == {"Ann", "Bob", "Cid"}
+def test_genre_counts_sorted_and_counted() -> None:
+    """Словник за жанрами впорядкований за ключами."""
+    result = genre_counts(sample())
+    assert list(result) == ["Драма", "Поезія", "Роман"]
+    assert result == {"Драма": 1, "Поезія": 2, "Роман": 2}
 
 
-def test_unique_authors_on_empty_input() -> None:
-    """Для порожнього входу множина порожня."""
-    assert unique_authors([]) == set()
-
-
-def test_genre_counts_are_sorted_and_correct() -> None:
-    """Кількість за жанрами має стабільний порядок ключів."""
-    counts = genre_counts(SAMPLE)
-    assert counts == {"novel": 2, "poetry": 1, "science": 1}
-    assert list(counts) == ["novel", "poetry", "science"]
-
-
-def test_genre_counts_on_empty_input() -> None:
-    """Порожній вхід дає порожній словник."""
-    assert genre_counts([]) == {}
-
-
-def test_longest_book_picks_most_pages() -> None:
-    """Найдовша книга має найбільше сторінок."""
-    assert longest_book(SAMPLE)["title"] == "B"
-
-
-def test_longest_book_tie_is_resolved_by_title() -> None:
-    """За рівної кількості сторінок вибір однозначний: першою за назвою."""
-    tied = [book("Б", "x", 2020, 10, "g"), book("А", "x", 2020, 10, "g")]
-    assert longest_book(tied)["title"] == "А"
-    assert longest_book(list(reversed(tied)))["title"] == "А"
-
-
-def test_longest_book_on_empty_input() -> None:
-    """Для порожнього набору найдовшої книги немає."""
+def test_longest_book_and_tie_break() -> None:
+    """Найдовша книга; за рівності сторінок обирається за назвою."""
+    assert longest_book(sample()).title == "Стара"
+    tied = [PrintedBook("Б", "x", 2020, 10, "g"), PrintedBook("А", "x", 2020, 10, "g")]
+    assert longest_book(tied).title == "А"
     assert longest_book([]) is None
 
 
-def test_summarize_with_args_default_and_kwargs() -> None:
-    """Позиційні метрики, типовий параметр і підписи працюють разом."""
-    result = summarize(SAMPLE, "pages", "year", minimum_year=2021, pages="Сторінки", year="Роки")
-    assert result == {"count": 2, "Сторінки": 400.0, "Роки": 4043.0}
+def test_by_reading_time_order() -> None:
+    """Довший час читання першим: аудіо (200) перед друкованою (150)."""
+    books = [PrintedBook("П", "a", 2020, 100, "g"), AudioBook("А (audio)", "a", 2020, 100, "g")]
+    assert [b.kind for b in by_reading_time(books)] == ["аудіо", "друкована"]
 
 
-def test_summarize_uses_default_minimum_year() -> None:
-    """Без minimum_year застосовується типове значення 2020."""
-    assert summarize(SAMPLE)["count"] == 3
-    assert summarize(SAMPLE, "pages")["pages"] == 700.0
+def test_author_ranking_and_tie_break() -> None:
+    """Кількість книг спадає, за рівності — алфавіт."""
+    assert author_ranking(sample()) == [("Ан", 2), ("Бо", 2), ("Ві", 1)]
+    assert author_ranking([]) == []
 
 
-def test_summarize_default_has_no_state_between_calls() -> None:
-    """Повторні виклики з типовим значенням дають однаковий результат."""
-    assert summarize(SAMPLE, "pages") == summarize(SAMPLE, "pages")
-
-
-def test_summarize_empty_selection_gives_zero_sums() -> None:
-    """Порожній після відбору набір дає суму 0.0, а не помилку."""
-    result = summarize(SAMPLE, "pages", minimum_year=3000)
-    assert result == {"count": 0, "pages": 0.0}
-    assert isinstance(result["pages"], float)
-
-
-def test_summarize_unknown_metric_is_rejected() -> None:
-    """Невідома метрика відхиляється явною ValueError, навіть для порожнього набору."""
-    with pytest.raises(ValueError, match="Невідома метрика: price"):
-        summarize(SAMPLE, "price")
-    with pytest.raises(ValueError, match="Невідома метрика"):
-        summarize([], "price")
+def test_reading_by_kind_uses_different_formulas() -> None:
+    """Підтипи рахуються за різними формулами на однакових сторінках."""
+    result = reading_by_kind(select_recent(sample(), 2020))
+    assert [(r.kind, r.count, r.minutes) for r in result] == [
+        ("аудіо", 1, 200.0),
+        ("друкована", 3, 525.0),
+    ]
 
 
 def test_make_summary_values() -> None:
-    """Підсумок містить кількість, сторінки, найдовшу книгу, жанри й авторів."""
-    summary = make_summary(SAMPLE)
-    assert summary["count"] == 3
-    assert summary["total_pages"] == 700
-    assert summary["longest"]["title"] == "C"
-    assert summary["genre_counts"] == {"novel": 2, "science": 1}
-    assert summary["authors"] == {"Ann", "Cid"}
+    """Підсумок містить кількість, сторінки, жанри, авторів, топ автора й час."""
+    summary = make_summary(sample(), 2020)
+    assert summary.count == 4
+    assert summary.total_pages == 450
+    assert summary.genres == (("Драма", 1), ("Поезія", 2), ("Роман", 1))
+    assert summary.authors == frozenset({"Ан", "Бо", "Ві"})
+    assert summary.longest.title == "Нова"
+    assert (summary.top_author, summary.top_author_books) == ("Бо", 2)
+    assert summary.total_minutes == 725.0
 
 
-def test_make_summary_does_not_depend_on_row_order() -> None:
+def test_make_summary_empty() -> None:
+    """Порожній відбір не є помилкою: нулі й None."""
+    summary = make_summary(sample(), 3000)
+    assert (summary.count, summary.total_pages, summary.total_minutes) == (0, 0, 0.0)
+    assert summary.longest is None and summary.top_author is None
+    assert summary.genres == () and summary.kinds == ()
+
+
+def test_summary_does_not_depend_on_order() -> None:
     """Перестановка записів не змінює підсумок."""
-    assert make_summary(list(reversed(SAMPLE))) == make_summary(SAMPLE)
+    books = sample()
+    assert make_summary(books, 2020) == make_summary(list(reversed(books)), 2020)
 
 
-def test_make_summary_on_empty_input() -> None:
-    """Порожній вхід дає нульовий підсумок без помилок."""
-    summary = make_summary([])
-    assert summary["count"] == 0
-    assert summary["total_pages"] == 0
-    assert summary["longest"] is None
-    assert summary["genre_counts"] == {}
-    assert summary["authors"] == set()
+def test_summary_is_frozen() -> None:
+    """Підсумок незмінний."""
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        make_summary(sample()).count = 0  # type: ignore[misc]
 
 
-def test_make_summary_keeps_duplicates_as_separate_books() -> None:
-    """Дублікати рахуються окремо, а множина авторів лишається унікальною."""
-    duplicated = [book("A", "Ann", 2020, 10, "g"), book("A", "Ann", 2020, 10, "g")]
-    summary = make_summary(duplicated)
-    assert summary["count"] == 2
-    assert summary["total_pages"] == 20
-    assert summary["authors"] == {"Ann"}
+def test_input_is_not_modified() -> None:
+    """Аналіз не змінює вхідний список."""
+    books = sample()
+    snapshot = list(books)
+    make_summary(books)
+    assert books == snapshot
 
 
-def test_stream_summary_equals_list_summary_on_sample() -> None:
-    """Потоковий підсумок на контрольному файлі дорівнює списковому."""
-    path = ROOT / "data" / "input.csv"
-    assert stream_summary(iter_records(path)) == make_summary(load_records(path))
+def test_duck_works_in_all_functions() -> None:
+    """Об'єкт без успадкування від Book працює в усіх функціях аналізу."""
+    ducks = [Duck("Д1", "Ка", 2021, 10, "Ж"), Duck("Д2", "Ка", 2022, 20, "Ж")]
+    assert len(select_recent(ducks, 2022)) == 1
+    assert unique_authors(ducks) == {"Ка"}
+    assert genre_counts(ducks) == {"Ж": 2}
+    assert longest_book(ducks).title == "Д2"
+    assert author_ranking(ducks) == [("Ка", 2)]
+    assert by_reading_time(ducks)[0].title == "Д2"
+    summary = make_summary(ducks, 2020)
+    assert summary.total_minutes == 90.0
+    assert [(k.kind, k.count) for k in summary.kinds] == [("качка", 2)]
 
 
-def test_stream_summary_accepts_generator_and_custom_year() -> None:
-    """Потоковий підсумок працює з генератором і приймає поріг року."""
-    summary = stream_summary((record for record in SAMPLE), 2021)
-    assert summary == make_summary(SAMPLE, 2021)
-
-
-def test_stream_summary_on_empty_input() -> None:
-    """Порожній потік дає той самий нульовий підсумок."""
-    assert stream_summary(iter([])) == make_summary([])
+def test_analysis_source_has_no_type_checks() -> None:
+    """У analysis.py немає перевірок типу та назв підтипів."""
+    source = Path(analysis.__file__).read_text(encoding="utf-8")
+    for forbidden in ("isinstance", "PrintedBook", "AudioBook", "type("):
+        assert forbidden not in source

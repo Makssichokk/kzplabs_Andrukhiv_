@@ -16,7 +16,7 @@ def run(command: list[str]) -> subprocess.CompletedProcess[str]:
 
 
 def main() -> int:
-    """Встановлює wheel з dist/ командою pip install --no-deps і запускає CLI."""
+    """Встановлює wheel з dist/ командою pip install --no-deps і запускає CLI на трьох сценаріях."""
     wheels = sorted((ROOT / "dist").glob("*.whl"))
     if not wheels:
         print("У каталозі dist немає wheel: спершу виконайте python -m build")
@@ -33,18 +33,23 @@ def main() -> int:
             print(install.stdout + install.stderr)
             return 1
 
-        report = Path(temporary) / "wheel-summary.txt"
-        sample = ROOT / "data" / "input.csv"
-        success = run([python, "-m", "kzp_lab06.cli", str(sample), str(report)])
-        expected = (ROOT / "baseline" / "summary.txt").read_text(encoding="utf-8")
-        if success.returncode != 0 or report.read_text(encoding="utf-8") != expected:
-            print("Успішний сценарій не збігається з еталоном")
-            return 1
+        scenarios = (
+            ("input.csv", "summary.txt", []),
+            ("input_audio.csv", "reading_audio.txt", ["--reading"]),
+        )
+        for source, baseline, extra in scenarios:
+            report = Path(temporary) / f"wheel-{baseline}"
+            command = [python, "-m", "kzp_lab07.cli", str(ROOT / "data" / source), str(report)]
+            success = run(command + extra)
+            expected = (ROOT / "baseline" / baseline).read_text(encoding="utf-8")
+            if success.returncode != 0 or report.read_text(encoding="utf-8") != expected:
+                print(f"Сценарій {source} не збігається з еталоном {baseline}")
+                return 1
 
         broken = Path(temporary) / "broken.csv"
         broken.write_text("title,author,year,pages,genre\nA,B,2020,abc,C\n", encoding="utf-8")
         missing = Path(temporary) / "must-not-exist.txt"
-        failure = run([python, "-m", "kzp_lab06.cli", str(broken), str(missing)])
+        failure = run([python, "-m", "kzp_lab07.cli", str(broken), str(missing)])
         if failure.returncode != 1 or missing.exists() or "Рядок 2" not in failure.stderr:
             print("Помилковий сценарій має завершуватися кодом 1 без звіту")
             return 1
@@ -53,7 +58,7 @@ def main() -> int:
         if pytest_check.returncode == 0:
             print("У чистому середовищі не повинно бути pytest")
             return 1
-    print(f"Wheel {wheel.name}: успішний сценарій (код 0) і помилковий (код 1) пройдено")
+    print(f"Wheel {wheel.name}: два успішні сценарії (код 0) і помилковий (код 1) пройдено")
     return 0
 
 

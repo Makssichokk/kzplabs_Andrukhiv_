@@ -3,9 +3,9 @@ requires = ["setuptools>=68", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "kzp-lab06"
-version = "0.1.0"
-description = "Звіт за CSV-каталогом книжок (лабораторна робота №6, варіант 1)"
+name = "kzp-lab07"
+version = "0.2.0"
+description = "Об'єктна обробка CSV-каталогу книжок (лабораторна робота №7, варіант 1)"
 readme = "README.md"
 requires-python = ">=3.11"
 
@@ -17,7 +17,7 @@ dev = [
 ]
 
 [project.scripts]
-kzp-lab06 = "kzp_lab06.cli:main"
+kzp-lab07 = "kzp_lab07.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -36,4 +36,4 @@ exclude = ["build", "dist", ".venv", ".venv-*"]
 select = ["E", "F", "I", "B", "UP", "SIM"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["kzp_lab06"]
+known-first-party = ["kzp_lab07"]
