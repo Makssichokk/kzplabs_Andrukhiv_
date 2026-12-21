@@ -1,219 +1,221 @@
-"""Тести читання та перетворення CSV."""
+"""Тести завантаження CSV: підтипи, помилки з номером рядка, крайові випадки."""
 
-import inspect
 from pathlib import Path
 
 import pytest
 
-from kzp_lab06.errors import DataError
-from kzp_lab06.loader import iter_records, load_records, parse_row, preview
+from kzp_lab07.errors import DataError
+from kzp_lab07.loader import (
+    AUDIO_MARK,
+    build_book,
+    choose_class,
+    iter_books,
+    load_books,
+)
+from kzp_lab07.models import AudioBook, PrintedBook
 
-ROOT = Path(__file__).resolve().parents[1]
 HEADER = "title,author,year,pages,genre\n"
+ROOT = Path(__file__).resolve().parents[1]
 
 
-def write_csv(tmp_path: Path, text: str, name: str = "input.csv") -> Path:
-    """Записує текст у тимчасовий CSV-файл без перетворення переносів рядків."""
-    path = tmp_path / name
-    path.write_bytes(text.encode("utf-8"))
+def write(tmp_path: Path, body: str, header: str = HEADER) -> Path:
+    """Записує CSV у тимчасовий файл."""
+    path = tmp_path / "books.csv"
+    path.write_text(header + body, encoding="utf-8", newline="")
     return path
 
 
-def test_parse_row_converts_types() -> None:
-    """Перевіряє перетворення текстових і числових полів."""
-    row = {
-        "title": "Кобзар",
-        "author": "Тарас Шевченко",
-        "year": "2020",
-        "pages": "300",
-        "genre": "Поезія",
-    }
-    record = parse_row(row, 2)
-    assert record == {
-        "title": "Кобзар",
-        "author": "Тарас Шевченко",
-        "year": 2020,
-        "pages": 300,
-        "genre": "Поезія",
-    }
-    assert isinstance(record["year"], int)
-    assert isinstance(record["pages"], int)
+def test_sample_file_loads_as_printed_books() -> None:
+    """data/input.csv містить 8 друкованих книг."""
+    books = load_books(ROOT / "data" / "input.csv")
+    assert len(books) == 8
+    assert all(type(book) is PrintedBook for book in books)
 
 
-def test_parse_row_normalizes_whitespace() -> None:
-    """Перевіряє, що зайві пробіли в текстових полях прибираються."""
-    row = {
-        "title": "  Тіні   забутих  предків ",
-        "author": " А  Б ",
-        "year": " 2021 ",
-        "pages": "5",
-        "genre": " Повість",
-    }
-    record = parse_row(row, 2)
-    assert record["title"] == "Тіні забутих предків"
-    assert record["author"] == "А Б"
-    assert record["year"] == 2021
-    assert record["genre"] == "Повість"
+def test_audio_sample_has_both_subtypes() -> None:
+    """data/input_audio.csv дає і PrintedBook, і AudioBook."""
+    kinds = {type(book) for book in load_books(ROOT / "data" / "input_audio.csv")}
+    assert kinds == {PrintedBook, AudioBook}
 
 
-def test_load_sample_file() -> None:
-    """Перевіряє читання контрольного файла data/input.csv."""
-    records = load_records(ROOT / "data" / "input.csv")
-    assert len(records) == 8
-    assert records[3]["title"] == "Кобзар"
-    assert records[3]["year"] == 2020
-    assert records[0]["pages"] == 320
+def test_types_after_reading(tmp_path: Path) -> None:
+    """Рік і сторінки стають int, текст лишається str."""
+    book = load_books(write(tmp_path, "Dune,Frank,2021,450,sf\n"))[0]
+    assert isinstance(book.year, int) and isinstance(book.pages, int)
+    assert (book.title, book.genre) == ("Dune", "sf")
 
 
-def test_title_with_comma_and_quotes_is_read_correctly(tmp_path: Path) -> None:
-    """Перевіряє назву з комою та лапками, яку екранує сам модуль csv."""
-    path = write_csv(tmp_path, HEADER + '"Місто, яке ""читає""",Автор,2022,320,Роман\n')
-    records = load_records(path)
-    assert records[0]["title"] == 'Місто, яке "читає"'
-    assert records[0]["pages"] == 320
-
-
-def test_header_only_gives_empty_list(tmp_path: Path) -> None:
-    """Файл лише із заголовком дає порожній список без помилки."""
-    assert load_records(write_csv(tmp_path, HEADER)) == []
-
-
-def test_empty_file_raises_data_error(tmp_path: Path) -> None:
-    """Повністю порожній файл не має заголовка."""
-    with pytest.raises(DataError, match="Порожній CSV: немає заголовка"):
-        load_records(write_csv(tmp_path, ""))
-
-
-def test_only_blank_lines_raises_data_error(tmp_path: Path) -> None:
-    """Файл лише з порожніх рядків не має заголовка."""
-    with pytest.raises(DataError, match="немає заголовка"):
-        load_records(write_csv(tmp_path, "\n\n\n"))
-
-
-def test_missing_columns_are_reported(tmp_path: Path) -> None:
-    """Відсутні стовпці перелічуються в повідомленні."""
-    path = write_csv(tmp_path, "title,author,year\nA,B,2020\n")
-    with pytest.raises(DataError, match="Відсутні стовпці: pages, genre"):
-        load_records(path)
-
-
-def test_extra_column_is_ignored(tmp_path: Path) -> None:
-    """Зайвий стовпець у заголовку не впливає на записи."""
-    path = write_csv(tmp_path, "title,author,year,pages,genre,note\nA,B,2020,10,C,x\n")
-    assert load_records(path)[0]["title"] == "A"
-
-
-@pytest.mark.parametrize("pages", ["abc", "12.5", "1_000", "٣"])
-def test_bad_pages_text_reports_row_and_field(tmp_path: Path, pages: str) -> None:
-    """Хибний запис числа дає DataError з номером рядка й назвою поля."""
-    path = write_csv(tmp_path, HEADER + f"A,B,2020,{pages},C\n")
-    with pytest.raises(DataError, match="Рядок 2: поле pages має бути цілим числом"):
-        load_records(path)
-
-
-def test_bad_year_reports_row_and_field(tmp_path: Path) -> None:
-    """Хибний рік дає DataError з номером рядка й назвою поля."""
-    path = write_csv(tmp_path, HEADER + "A,B,2020,10,C\nA,B,abc,10,C\n")
-    with pytest.raises(DataError, match="Рядок 3: поле year має бути цілим числом"):
-        load_records(path)
+def test_comma_and_quotes_in_title(tmp_path: Path) -> None:
+    """Назва з комою й лапками читається коректно."""
+    path = write(tmp_path, '"Місто, яке читає",Олена,2022,320,Роман\n"Книга ""Мрія""",А,2019,1,П\n')
+    books = load_books(path)
+    assert books[0].title == "Місто, яке читає"
+    assert books[1].title == 'Книга "Мрія"'
 
 
 @pytest.mark.parametrize(
-    ("field", "line"),
-    [("year", "A,B,-1,10,C"), ("pages", "A,B,2020,-5,C")],
+    ("title", "expected"),
+    [
+        ("Dune", PrintedBook),
+        ("Dune (audio)", AudioBook),
+        ("Dune (AUDIO)", AudioBook),
+        ("Dune (Audio)  ", AudioBook),
+        ("Dune(audio)", AudioBook),
+        ("(audio) Dune", PrintedBook),
+        ("Dune (audio) 2", PrintedBook),
+    ],
 )
-def test_negative_numbers_are_rejected(tmp_path: Path, field: str, line: str) -> None:
-    """Від'ємні значення заборонені."""
-    path = write_csv(tmp_path, HEADER + line + "\n")
-    with pytest.raises(DataError, match=f"поле {field} має бути не менше 0"):
-        load_records(path)
+def test_choose_class(title: str, expected: type) -> None:
+    """Підтип визначає суфікс (audio) лише в кінці назви, регістр не важливий."""
+    assert choose_class(title) is expected
 
 
-def test_zero_values_are_accepted(tmp_path: Path) -> None:
-    """Нуль є допустимим граничним значенням."""
-    record = load_records(write_csv(tmp_path, HEADER + "A,B,0,0,C\n"))[0]
-    assert record["year"] == 0
-    assert record["pages"] == 0
+def test_audio_mark_constant() -> None:
+    """Правило зібрано в константі AUDIO_MARK."""
+    assert AUDIO_MARK == "(audio)"
 
 
-def test_missing_value_in_short_row(tmp_path: Path) -> None:
-    """Відсутнє значення в короткому рядку вважається порожнім полем."""
-    path = write_csv(tmp_path, HEADER + "A,B,2020,100\n")
-    with pytest.raises(DataError, match="Рядок 2: поле genre порожнє"):
-        load_records(path)
+def test_audio_title_keeps_suffix(tmp_path: Path) -> None:
+    """Суфікс лишається частиною назви."""
+    book = load_books(write(tmp_path, "Dune (audio),Frank,2021,100,sf\n"))[0]
+    assert isinstance(book, AudioBook) and book.title == "Dune (audio)"
+    assert book.reading_time() == 200.0
 
 
-def test_too_many_fields(tmp_path: Path) -> None:
-    """Зайві значення в рядку дають окрему помилку."""
-    path = write_csv(tmp_path, HEADER + "A,B,2020,100,C,зайве\n")
-    with pytest.raises(DataError, match="Рядок 2: забагато полів"):
-        load_records(path)
+def test_header_only_gives_empty_list(tmp_path: Path) -> None:
+    """Файл лише із заголовком дає порожній список."""
+    assert load_books(write(tmp_path, "")) == []
 
 
-@pytest.mark.parametrize("line", [",B,2020,10,C", "A,   ,2020,10,C", "A,B,2020,10,"])
-def test_empty_text_fields_are_rejected(tmp_path: Path, line: str) -> None:
-    """Порожні або складені з пробілів текстові поля заборонені."""
-    path = write_csv(tmp_path, HEADER + line + "\n")
-    with pytest.raises(DataError, match="порожнє"):
-        load_records(path)
+def test_completely_empty_file(tmp_path: Path) -> None:
+    """Повністю порожній файл — помилка без заголовка."""
+    path = tmp_path / "empty.csv"
+    path.write_text("", encoding="utf-8")
+    with pytest.raises(DataError, match="Порожній CSV: немає заголовка"):
+        load_books(path)
 
 
-def test_error_keeps_original_cause(tmp_path: Path) -> None:
-    """raise ... from зберігає першопричину в __cause__."""
-    path = write_csv(tmp_path, HEADER + "A,B,2020,abc,C\n")
+def test_only_blank_lines(tmp_path: Path) -> None:
+    """Файл з одних порожніх рядків теж без заголовка."""
+    path = tmp_path / "blank.csv"
+    path.write_text("\n\n\n", encoding="utf-8")
+    with pytest.raises(DataError, match="немає заголовка"):
+        load_books(path)
+
+
+def test_missing_column(tmp_path: Path) -> None:
+    """Відсутні стовпці перелічуються в повідомленні."""
+    path = write(tmp_path, "A,B,2020\n", header="title,author,year\n")
     with pytest.raises(DataError) as info:
-        load_records(path)
+        load_books(path)
+    assert str(info.value) == "Відсутні стовпці: pages, genre"
+
+
+def test_extra_column_in_header_is_ignored(tmp_path: Path) -> None:
+    """Зайвий стовпець у заголовку ігнорується."""
+    path = write(tmp_path, "A,B,2020,5,C,x\n", header=HEADER.strip() + ",note\n")
+    assert load_books(path)[0].pages == 5
+
+
+@pytest.mark.parametrize("text", ["abc", "12.5", "1_000", "1e3", "٣"])
+def test_bad_pages_text(tmp_path: Path, text: str) -> None:
+    """Хибний запис числа дає DataError з номером рядка, полем і причиною."""
+    with pytest.raises(DataError) as info:
+        load_books(write(tmp_path, f"A,B,2020,{text},C\n"))
+    assert str(info.value) == "Рядок 2: поле pages має бути цілим числом"
+    assert (info.value.line, info.value.field) == (2, "pages")
     assert isinstance(info.value.__cause__, ValueError)
 
 
-def test_line_number_counts_physical_lines(tmp_path: Path) -> None:
-    """Після багаторядкового запису номер рядка рахується за фізичними рядками."""
-    text = HEADER + '"Назва\nз переносом",A,2020,10,C\nA,B,2020,bad,C\n'
-    with pytest.raises(DataError, match="Рядок 4: поле pages"):
-        load_records(write_csv(tmp_path, text))
+def test_bad_year(tmp_path: Path) -> None:
+    """Хибний рік називає поле year."""
+    with pytest.raises(DataError, match="Рядок 2: поле year має бути цілим числом"):
+        load_books(write(tmp_path, "A,B,x,5,C\n"))
 
 
-def test_crlf_and_bom_are_supported(tmp_path: Path) -> None:
-    """Файл із CRLF і BOM читається так само, як звичайний."""
-    text = "\ufeff" + HEADER.replace("\n", "\r\n") + "A,B,2020,10,C\r\n"
-    records = load_records(write_csv(tmp_path, text))
-    assert records[0]["title"] == "A"
+@pytest.mark.parametrize("field", ["year", "pages"])
+def test_negative_numbers_rejected_by_setter(tmp_path: Path, field: str) -> None:
+    """Від'ємні значення відхиляє setter моделі; причиною є FieldError."""
+    row = "A,B,-1,5,C\n" if field == "year" else "A,B,2020,-5,C\n"
+    with pytest.raises(DataError) as info:
+        load_books(write(tmp_path, row))
+    assert str(info.value) == f"Рядок 2: поле {field} має бути не менше 0"
+    assert type(info.value.__cause__).__name__ == "FieldError"
 
 
-def test_non_utf8_file_gives_data_error(tmp_path: Path) -> None:
+def test_zero_values_are_valid(tmp_path: Path) -> None:
+    """Нуль допустимий для року й сторінок."""
+    book = load_books(write(tmp_path, "A,B,0,0,C\n"))[0]
+    assert (book.year, book.pages) == (0, 0)
+
+
+@pytest.mark.parametrize("field", ["title", "author", "genre"])
+def test_empty_text_fields(tmp_path: Path, field: str) -> None:
+    """Порожнє текстове поле дає DataError із назвою поля."""
+    values = {"title": "A", "author": "B", "genre": "C"}
+    values[field] = "  "
+    row = f"{values['title']},{values['author']},2020,5,{values['genre']}\n"
+    with pytest.raises(DataError, match=f"Рядок 2: поле {field} порожнє"):
+        load_books(write(tmp_path, row))
+
+
+def test_missing_value_in_short_row(tmp_path: Path) -> None:
+    """Короткий рядок: відсутнє значення — помилка про порожнє поле."""
+    with pytest.raises(DataError, match="Рядок 2: поле genre порожнє"):
+        load_books(write(tmp_path, "A,B,2020,5\n"))
+
+
+def test_too_many_fields(tmp_path: Path) -> None:
+    """Зайві значення в рядку дають помилку «забагато полів»."""
+    with pytest.raises(DataError, match="Рядок 2: забагато полів"):
+        load_books(write(tmp_path, "A,B,2020,5,C,D\n"))
+
+
+def test_physical_line_number_after_multiline_record(tmp_path: Path) -> None:
+    """Номер рядка — фізичний рядок кінця запису."""
+    body = '"Дві\nрядки",A,2020,5,C\nA,B,2020,x,C\n'
+    with pytest.raises(DataError, match="Рядок 4:"):
+        load_books(write(tmp_path, body))
+
+
+def test_crlf_and_bom(tmp_path: Path) -> None:
+    """CRLF і BOM на початку файла не заважають читанню."""
+    path = tmp_path / "bom.csv"
+    path.write_bytes(("\ufeff" + HEADER + "A,B,2020,5,C\n").replace("\n", "\r\n").encode("utf-8"))
+    assert load_books(path)[0].title == "A"
+
+
+def test_duplicates_are_kept(tmp_path: Path) -> None:
+    """Дублікати рядків зберігаються як окремі книги."""
+    books = load_books(write(tmp_path, "A,B,2020,5,C\nA,B,2020,5,C\n"))
+    assert len(books) == 2 and books[0] == books[1]
+
+
+def test_not_utf8(tmp_path: Path) -> None:
     """Файл не в UTF-8 дає DataError із причиною UnicodeDecodeError."""
-    path = tmp_path / "cp1251.csv"
-    path.write_bytes(HEADER.encode("utf-8") + "Книга,Автор,2020,10,Жанр\n".encode("cp1251"))
-    with pytest.raises(DataError, match="UTF-8") as info:
-        load_records(path)
+    path = tmp_path / "latin.csv"
+    path.write_bytes(HEADER.encode("utf-8") + "Кн,А,2020,5,Ж\n".encode("cp1251"))
+    with pytest.raises(DataError) as info:
+        load_books(path)
     assert isinstance(info.value.__cause__, UnicodeDecodeError)
 
 
-def test_duplicate_rows_are_kept(tmp_path: Path) -> None:
-    """Дублікати рядків не є помилкою: вони лишаються окремими записами."""
-    path = write_csv(tmp_path, HEADER + "A,B,2020,10,C\nA,B,2020,10,C\n")
-    assert len(load_records(path)) == 2
+def test_missing_file_raises_os_error(tmp_path: Path) -> None:
+    """Відсутній файл — OSError, а не DataError."""
+    with pytest.raises(OSError):
+        load_books(tmp_path / "немає.csv")
 
 
-def test_missing_file_raises_oserror(tmp_path: Path) -> None:
-    """Відсутній файл дає OSError, який обробляє межа CLI."""
-    with pytest.raises(FileNotFoundError):
-        load_records(tmp_path / "немає.csv")
-
-
-def test_iter_records_is_a_lazy_generator(tmp_path: Path) -> None:
-    """Генератор не читає файл, доки з нього не запитано перший запис."""
-    path = write_csv(tmp_path, "")
-    records = iter_records(path)
-    assert inspect.isgenerator(records)
+def test_iter_books_is_lazy(tmp_path: Path) -> None:
+    """Генератор віддає записи по одному, помилка в кінці не заважає першим."""
+    iterator = iter_books(write(tmp_path, "A,B,2020,5,C\nA,B,2020,x,C\n"))
+    assert next(iterator).title == "A"
     with pytest.raises(DataError):
-        next(records)
+        next(iterator)
 
 
-def test_preview_does_not_read_whole_file(tmp_path: Path) -> None:
-    """islice бере перші записи; помилка в далекому рядку не виникає."""
-    text = HEADER + "A,B,2020,10,C\nA,B,2020,20,C\nA,B,2020,bad,C\n"
-    path = write_csv(tmp_path, text)
-    assert [record["pages"] for record in preview(path, 2)] == [10, 20]
-    with pytest.raises(DataError):
-        load_records(path)
+def test_build_book_rejects_row_with_none_key() -> None:
+    """build_book відхиляє рядок із зайвими значеннями."""
+    row = {"title": "A", "author": "B", "year": "1", "pages": "1", "genre": "C", None: ["x"]}
+    with pytest.raises(DataError, match="забагато полів"):
+        build_book(row, 7)
